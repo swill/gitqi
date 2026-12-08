@@ -88,17 +88,21 @@ A bare `<footer>` (no `data-zone`) gets synced but does NOT get section controls
 `serialize({local})` clones `<html>` and strips. Both modes remove `[data-editor-ui]`, `contenteditable`, `spellcheck`, GitQi binding markers (`data-gitqi-bound`, `data-gitqi-nav-bound`, `data-gitqi-nav-item-bound`, `data-gitqi-video-bound`), resolve `img[data-gitqi-src]` blob URLs back to `./assets/...`, strip any inline `style` on `<html>`, and restore the body/nav top offsets the toolbar shifted.
 
 **`local: false` additionally:**
-- Strips `<script src="…secrets.js">` and `<script src="…gitqi.js">`.
+- Strips editor script tags via `isEditorScriptSrc`: any `src` containing `secrets.js` or `gitqi.js`, plus pinned releases (`…/gitqi-<version>.js`, which don't contain `gitqi.js`). Before that helper, pinned tags survived publish.
 - Strips `data-gitqi-style` markers (inline styles preserved).
 - Runs `obfuscateMailtoLinks(clone)`.
 
-`publishSite` reads OTHER pages from disk (last saved with `local: true`), so it must re-strip script tags, `data-gitqi-style`, and run mailto obfuscation per page in its own pass — those didn't go through `serialize({local: false})`. Helpers use `node.ownerDocument` so they work across parsed docs.
+`publishSite` reads OTHER pages from disk (last saved with `local: true`), so it must re-strip script tags (same `isEditorScriptSrc`), `data-gitqi-style`, and run mailto obfuscation per page in its own pass — those didn't go through `serialize({local: false})`. Helpers use `node.ownerDocument` so they work across parsed docs.
 
 **Email obfuscation:** per `<a href="mailto:…">`, the URL is encoded into `data-gqe` and the href becomes `javascript:void(0)`. Text-node occurrences of the address inside the link become `<span data-gqt="…">` placeholders (case preserved). One decoder script `[data-gqe-decoder]` is appended per body. No `<noscript>` fallback — that would defeat the protection.
 
 ---
 
 ## Gotchas / non-obvious invariants
+
+**Code that runs at script evaluation can't assume `document.body`.** The README puts `gitqi.js` in `<head>`, so `document.body` is `null` while the IIFE runs; only `init()` waits for DOMContentLoaded. The unsupported-browser guard (`getUnsupportedReason` / `showUnsupportedOverlay`) defers its overlay for this reason. All other fixtures load the script at the end of `<body>`, so use `tests/fixtures/head/` to cover load-time code.
+
+**Unsupported-browser guard.** Keyed only on `'showDirectoryPicker' in window`, before anything else runs. Two messages: `brave` (desktop Brave, detected via `navigator.brave` or a "Brave" UA-CH brand; points at `brave://flags/#file-system-access-api`), else `unsupported`. Brave with the flag off doesn't expose the picker at all, so it never reaches the folder banner.
 
 **`hasGitHub` and `hasGemini` are computed once at load.** Toggling secrets at runtime won't change which UI is rendered. Tests that need a different capability set must navigate fresh with different `SITE_SECRETS`.
 
@@ -180,7 +184,8 @@ tests/
 └── fixtures/
     ├── site/{index,about}.html
     ├── bare/index.html        ← no markers, for Init Page tests
-    └── links/index.html       ← mailto + CTA + inline link, for popover tests
+    ├── links/index.html       ← mailto + CTA + inline link, for popover tests
+    └── head/index.html        ← gitqi.js in <head> (README placement), for load-time code
 ```
 
 ### Test-side API (`require('../helpers/setup')`)

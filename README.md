@@ -115,7 +115,9 @@ Edit anything:
 
 When you're ready, click **Publish** in the toolbar. GitQi strips all editor code + `secrets.js`, serializes the clean HTML, and pushes it to GitHub via the Contents API. That first publish also creates the `main` branch — which is what Step 7 needs.
 
-> Safari and Firefox are not supported. Editing requires the File System Access API, which only Chromium browsers ship today. The published site itself works in every browser.
+> Safari and Firefox are not supported. Editing requires the File System Access API, which only Chromium browsers ship today. GitQi shows an explanation instead of the toolbar when it's missing. The published site itself works in every browser.
+>
+> **Brave** turns this API off by default. Open `brave://flags/#file-system-access-api`, set **File System Access API** to **Enabled**, and relaunch Brave. GitQi shows these steps when it detects Brave.
 
 ### 7. Turn on GitHub Pages
 
@@ -438,10 +440,11 @@ The source is yours to read, fork, and improve. Issues and pull requests welcome
 | ---------- | --------- | ----------- |
 | Chrome 86+ | ✓         | ✓           |
 | Edge 86+   | ✓         | ✓           |
+| Brave      | ✓ after enabling `brave://flags/#file-system-access-api` (desktop only) | ✓ |
 | Safari     | ✗         | ✓           |
 | Firefox    | ✗         | ✓           |
 
-Edit mode requires the [File System Access API](https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API). The published site is plain HTML and works everywhere.
+Edit mode requires the [File System Access API](https://developer.mozilla.org/en-US/docs/Web/API/File_System_Access_API), on desktop. Other Chromium-based browsers work if they ship it (Helium does). When the API is missing, GitQi shows an overlay explaining why instead of loading the editor. The published site is plain HTML and works everywhere.
 
 ---
 

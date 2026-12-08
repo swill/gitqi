@@ -86,27 +86,118 @@
   let undoStack = [];
   let redoStack = [];
 
-  // GitQi requires the File System Access API. Only Chromium-based browsers
-  // (Chrome, Edge) are supported. Safari and Firefox are not supported.
-  if (!('showDirectoryPicker' in window)) {
-    const msg = document.createElement('div');
-    Object.assign(msg.style, {
+  // ─── Browser support guard ────────────────────────────────────────────────
+  //
+  // GitQi saves edits through the File System Access API
+  // (window.showDirectoryPicker). Firefox and Safari don't ship it. Brave
+  // ships it behind a flag that is off by default (desktop only). When it's
+  // missing, show an overlay that says why and stop: nothing else runs.
+  //
+  // This runs while the script is evaluated. The README puts the script tag
+  // in <head>, where document.body doesn't exist yet, so the overlay must
+  // wait for DOMContentLoaded. Appending to a null body throws and leaves the
+  // user with a silently dead page.
+
+  const BRAVE_FLAG_URL = 'brave://flags/#file-system-access-api';
+
+  // Brave exposes navigator.brave.isBrave() and lists "Brave" in its
+  // User-Agent Client Hints brands. Either signal is enough.
+  function isBrave() {
+    if (navigator.brave && typeof navigator.brave.isBrave === 'function') return true;
+    const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+    return brands.some(b => /brave/i.test(b.brand));
+  }
+
+  // Brave's flag only exists on desktop (Mac, Windows, Linux, ChromeOS).
+  function isMobile() {
+    return !!(navigator.userAgentData && navigator.userAgentData.mobile);
+  }
+
+  // null when the editor can run, else 'brave' | 'unsupported'.
+  function getUnsupportedReason() {
+    if ('showDirectoryPicker' in window) return null;
+    if (isBrave() && !isMobile()) return 'brave';
+    return 'unsupported';
+  }
+
+  function showUnsupportedOverlay(reason) {
+    const overlay = document.createElement('div');
+    overlay.id = '__gitqi-unsupported';
+    overlay.setAttribute('data-editor-ui', '');
+    Object.assign(overlay.style, {
       position: 'fixed', inset: '0', zIndex: '9999999',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       background: 'rgba(26, 27, 58, 0.85)', fontFamily: T.fontBody,
       padding: '20px', boxSizing: 'border-box',
     });
-    msg.innerHTML = `
-      <div style="background:${T.bg};border-radius:${T.radius};padding:34px 38px;max-width:440px;text-align:center;box-shadow:${T.shadow};font-family:${T.fontBody};">
-        <div style="font-size:36px;margin-bottom:14px;">🌐</div>
-        <h2 style="margin:0 0 10px;font-size:22px;color:${T.primary};font-family:${T.fontHead};font-weight:600;letter-spacing:-0.02em;">Unsupported Browser</h2>
-        <p style="margin:0;font-size:14px;color:${T.textMuted};line-height:1.6;">
-          GitQi requires access to the local file system and works in
-          <strong style="color:${T.primary}">Chrome</strong> and <strong style="color:${T.primary}">Edge</strong>.<br><br>
-          Please open this page in Chrome or Edge to use the editor.
-        </p>
+
+    const pStyle = `margin:0 0 12px;font-size:14px;color:${T.textMuted};line-height:1.6;`;
+    const strong = text => `<strong style="color:${T.primary}">${text}</strong>`;
+    let icon, title, body;
+
+    if (reason === 'brave') {
+      icon = '⚙️';
+      title = 'Turn on folder access in Brave';
+      body = `
+        <p style="${pStyle}">GitQi saves your edits straight to your site folder using the
+          File System Access API. Brave turns it off by default.</p>
+        <ol style="margin:0;padding-left:20px;text-align:left;font-size:14px;color:${T.text};line-height:1.7;">
+          <li>Open a new tab and go to:
+            <div style="display:flex;gap:8px;align-items:center;margin:6px 0 8px;">
+              <code id="__gitqi-brave-flag" style="flex:1;user-select:all;background:${T.bgAlt};padding:7px 10px;border-radius:${T.radiusSm};font-family:${T.fontMono};font-size:12px;color:${T.primary};border:1px solid ${T.borderSoft};word-break:break-all;">${BRAVE_FLAG_URL}</code>
+              <button id="__gitqi-brave-copy" type="button" style="background:${T.primary};color:${T.bg};border:none;border-radius:${T.radiusPill};padding:7px 14px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:${T.fontBody};white-space:nowrap;">Copy</button>
+            </div>
+          </li>
+          <li>Set ${strong('File System Access API')} to ${strong('Enabled')}.</li>
+          <li>Click ${strong('Relaunch')}, then reopen this page.</li>
+        </ol>`;
+    } else {
+      icon = '🌐';
+      title = 'Unsupported Browser';
+      body = `
+        <p style="${pStyle}">GitQi saves your edits straight to your site folder, which needs
+          the File System Access API. This browser doesn't provide it.</p>
+        <p style="${pStyle}">Open this page in a desktop Chromium-based browser such as
+          ${strong('Chrome')} or ${strong('Edge')}.</p>`;
+    }
+
+    overlay.innerHTML = `
+      <div style="background:${T.bg};border-radius:${T.radius};padding:34px 38px;max-width:460px;width:100%;box-sizing:border-box;text-align:center;box-shadow:${T.shadow};font-family:${T.fontBody};">
+        <div style="font-size:36px;margin-bottom:14px;">${icon}</div>
+        <h2 style="margin:0 0 12px;font-size:22px;color:${T.primary};font-family:${T.fontHead};font-weight:600;letter-spacing:-0.02em;line-height:1.2;">${title}</h2>
+        ${body}
+        <p style="margin:14px 0 0;font-size:12.5px;color:${T.textMuted};line-height:1.5;">
+          Only editing needs this. Your published site works in every browser.</p>
       </div>`;
-    document.body.appendChild(msg);
+
+    const copyBtn = overlay.querySelector('#__gitqi-brave-copy');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(BRAVE_FLAG_URL);
+          copyBtn.textContent = 'Copied ✓';
+        } catch (_) {
+          // Clipboard access can be refused; select the text so Cmd/Ctrl+C works.
+          const range = document.createRange();
+          range.selectNodeContents(overlay.querySelector('#__gitqi-brave-flag'));
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          copyBtn.textContent = 'Selected';
+        }
+      });
+    }
+
+    document.body.appendChild(overlay);
+  }
+
+  const unsupportedReason = getUnsupportedReason();
+  if (unsupportedReason) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => showUnsupportedOverlay(unsupportedReason));
+    } else {
+      showUnsupportedOverlay(unsupportedReason);
+    }
     return;
   }
 
@@ -5132,6 +5223,17 @@ RULES:
 
   // ─── Serializer / Exporter ────────────────────────────────────────────────
 
+  // True for the script tags that make a page editable: secrets.js and the
+  // editor itself. Publish/export removes them. The substring checks are the
+  // original rule, kept as-is so nothing stripped before stops being
+  // stripped. A pinned release (…/gitqi-1.2.0.js) doesn't contain
+  // "gitqi.js", so it's matched separately by filename.
+  function isEditorScriptSrc(src) {
+    return src.includes('secrets.js')
+      || src.includes('gitqi.js')
+      || /(^|\/)gitqi-\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\.js([?#]|$)/.test(src);
+  }
+
   // serialize({ local: false }) — for publish/export: strips secrets.js + gitqi.js so
   //   the deployed site has no editor code or credentials.
   // serialize({ local: true })  — for local file save: keeps those script tags so edit
@@ -5171,8 +5273,7 @@ RULES:
     // For publish/export only: strip secrets.js and gitqi.js so they never go live.
     if (!local) {
       clone.querySelectorAll('script').forEach(s => {
-        const src = s.getAttribute('src') || '';
-        if (src.includes('secrets.js') || src.includes('gitqi.js')) s.remove();
+        if (isEditorScriptSrc(s.getAttribute('src') || '')) s.remove();
       });
       // The data-gitqi-style marker is a runtime license to "unilaterally fix"
       // inline-styled spans during editing. Deployed HTML doesn't need it; the
@@ -5359,8 +5460,7 @@ RULES:
             const text     = await pageFile.text();
             const doc      = new DOMParser().parseFromString(text, 'text/html');
             doc.querySelectorAll('script').forEach(s => {
-              const src = s.getAttribute('src') || '';
-              if (src.includes('secrets.js') || src.includes('gitqi.js')) s.remove();
+              if (isEditorScriptSrc(s.getAttribute('src') || '')) s.remove();
             });
             doc.querySelectorAll(`span[${GITQI_STYLE_ATTR}]`).forEach(s => s.removeAttribute(GITQI_STYLE_ATTR));
             obfuscateMailtoLinks(doc);
